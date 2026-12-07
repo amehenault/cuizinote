@@ -1,8 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowDown, ArrowUp, Calculator, ClipboardPaste, Download, Link2, Pencil, Plus, Save, ScanBarcode, Trash2, Unlink } from 'lucide-react';
+import { ArrowDown, ArrowUp, Calculator, ClipboardPaste, Download, FolderInput, GripVertical, Heading, Link2, Pencil, Plus, Save, ScanBarcode, Trash2, Unlink } from 'lucide-react';
 import { api } from '@/lib/client';
 import { Etoiles, Message, Modale, versNombre } from './Elements';
 import AjoutParScan from './AjoutParScan';
@@ -40,6 +40,39 @@ function enGrammes(ing) {
 
 const texte = (v) => (v == null ? '' : String(v));
 
+// Clé stable de chaque ligne (ingrédient ou section) : nécessaire pour le glisser-déposer.
+let compteurCles = 0;
+const nouvelleCle = () => ++compteurCles;
+const estSection = (l) => l.type === 'section';
+const nouvelleSection = (nom = '') => ({ type: 'section', cle: nouvelleCle(), nom });
+const ingredientVide = () => ({ cle: nouvelleCle(), texte: '', aliment_id: null, grammes: '', kcal: '' });
+
+/** Lignes enregistrées (chacune avec sa section) -> liste à plat où chaque section est une ligne d'en-tête. */
+function avecEntetes(ingredients) {
+  const liste = [];
+  let courante = null;
+  for (const ing of ingredients) {
+    const section = ing.section || null;
+    if (section !== courante) {
+      liste.push(nouvelleSection(section || ''));
+      courante = section;
+    }
+    liste.push(ing);
+  }
+  return liste;
+}
+
+/** Ingrédients seulement, chacun avec le nom de la section qui le précède. */
+function ingredientsAvecSection(liste) {
+  let section = null;
+  const resultat = [];
+  for (const l of liste) {
+    if (estSection(l)) section = l.nom.trim() || null;
+    else resultat.push({ ...l, section });
+  }
+  return resultat;
+}
+
 function etatInitial(r = {}) {
   return {
     titre: r.titre || '',
@@ -59,7 +92,9 @@ function etatInitial(r = {}) {
     nutrition_manuelle: Boolean(r.nutrition_manuelle),
     // Publiée dans la communauté par défaut
     publiee: r.publiee ?? true,
-    ingredients: (r.ingredients?.length ? r.ingredients : [{ texte: '' }]).map((i) => ({
+    ingredients: avecEntetes((r.ingredients?.length ? r.ingredients : [{ texte: '' }]).map((i) => ({
+      cle: nouvelleCle(),
+      section: i.section || null,
       texte: i.texte || '',
       aliment_id: i.aliment_id || null,
       aliment_nom: i.aliment_nom || null,
@@ -77,7 +112,7 @@ function etatInitial(r = {}) {
         i.aliment_id && i.portion_g && i.grammes != null
           ? texte(Math.round((i.grammes / i.portion_g) * 100) / 100)
           : texte(i.grammes),
-    })),
+    }))),
     etiquettes: r.etiquettes || [],
   };
 }
@@ -109,6 +144,7 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
   /** Ajoute une ligne d'ingrédient déjà liée à un produit de la banque. */
   function ajouterProduit(a) {
     const ligne = {
+      cle: nouvelleCle(),
       texte: a.portion_texte ? `${a.portion_texte} ${a.nom}` : a.nom,
       aliment_id: a.id,
       aliment_nom: a.nom,
@@ -125,7 +161,7 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
     setR((x) => {
       const liste = [...x.ingredients];
       const derniere = liste[liste.length - 1];
-      if (derniere && !derniere.texte.trim() && !derniere.aliment_id) liste.pop();
+      if (derniere && !estSection(derniere) && !derniere.texte.trim() && !derniere.aliment_id) liste.pop();
       return { ...x, ingredients: [...liste, ligne] };
     });
   }
@@ -143,7 +179,7 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
     setR((x) => ({
       ...x,
       ingredients: x.ingredients.map((i) =>
-        i.aliment_id === a.id
+        !estSection(i) && i.aliment_id === a.id
           ? { ...i, aliment_nom: a.nom, kcal_100g: a.kcal_100g, proteines_100g: a.proteines_100g, glucides_100g: a.glucides_100g, lipides_100g: a.lipides_100g, unite: a.unite, portion_g: a.portion_g ?? null, portion_texte: a.portion_texte || null }
           : i
       ),
@@ -155,10 +191,141 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
   const majIngredient = (i, changements) =>
     setR((x) => ({ ...x, ingredients: x.ingredients.map((ing, j) => (j === i ? { ...ing, ...changements } : ing)) }));
 
+  const lignesIngredients = useMemo(() => r.ingredients.filter((l) => !estSection(l)), [r.ingredients]);
+  const sections = r.ingredients.filter(estSection);
+  const [sectionAFocaliser, setSectionAFocaliser] = useState(null);
+
+  /** Ajoute une section à la fin, avec une première ligne vide prête à remplir. */
+  function ajouterSection() {
+    const section = nouvelleSection();
+    setSectionAFocaliser(section.cle);
+    setR((x) => {
+      const liste = [...x.ingredients];
+      const derniere = liste[liste.length - 1];
+      // Une ligne vide en fin de liste passe dans la nouvelle section.
+      const vide = derniere && !estSection(derniere) && !derniere.texte.trim() && !derniere.aliment_id ? liste.pop() : ingredientVide();
+      return { ...x, ingredients: [...liste, section, vide] };
+    });
+  }
+
+  /** Index juste après la dernière ligne d'une section (avant la section suivante). */
+  function finDeSection(liste, cleSection) {
+    let i = cleSection == null ? 0 : liste.findIndex((l) => l.cle === cleSection) + 1;
+    while (i < liste.length && !estSection(liste[i])) i++;
+    return i;
+  }
+
+  function ajouterDansSection(cleSection) {
+    setR((x) => {
+      const liste = [...x.ingredients];
+      liste.splice(finDeSection(liste, cleSection), 0, ingredientVide());
+      return { ...x, ingredients: liste };
+    });
+  }
+
+  /** Retire l'en-tête seulement : ses ingrédients rejoignent la section précédente. */
+  const supprimerSection = (cle) => setR((x) => ({ ...x, ingredients: x.ingredients.filter((l) => l.cle !== cle) }));
+
+  /** Déplace un ingrédient à la fin d'une section (null = en haut, sans section). */
+  function deplacerVersSection(cleLigne, cleSection) {
+    setR((x) => {
+      const liste = x.ingredients.filter((l) => l.cle !== cleLigne);
+      const ligne = x.ingredients.find((l) => l.cle === cleLigne);
+      liste.splice(finDeSection(liste, cleSection), 0, ligne);
+      return { ...x, ingredients: liste };
+    });
+  }
+
+  /** Section (clé de l'en-tête) dans laquelle se trouve chaque ligne. */
+  const sectionDe = useMemo(() => {
+    const carte = new Map();
+    let courante = null;
+    for (const l of r.ingredients) {
+      if (estSection(l)) courante = l.cle;
+      else carte.set(l.cle, courante);
+    }
+    return carte;
+  }, [r.ingredients]);
+
+  // Glisser-déposer (souris et tactile) avec la poignée de chaque ligne.
+  const listeRef = useRef(null);
+  const [glisse, setGlisse] = useState(null);
+
+  function deplacerLigne(cle, cible) {
+    setR((x) => {
+      const de = x.ingredients.findIndex((l) => l.cle === cle);
+      if (de < 0 || cible === de || cible < 0 || cible >= x.ingredients.length) return x;
+      const liste = [...x.ingredients];
+      const [ligne] = liste.splice(de, 1);
+      liste.splice(cible, 0, ligne);
+      return { ...x, ingredients: liste };
+    });
+  }
+
+  function debutGlisser(e, cle) {
+    if (e.button != null && e.button !== 0) return;
+    e.preventDefault();
+    setGlisse(cle);
+  }
+
+  // Écoute sur la fenêtre : la ligne change de place dans la page pendant qu'on la glisse.
+  useEffect(() => {
+    if (glisse == null) return;
+    const bouger = (e) => pendantGlisser(e);
+    const lacher = () => setGlisse(null);
+    window.addEventListener('pointermove', bouger);
+    window.addEventListener('pointerup', lacher);
+    window.addEventListener('pointercancel', lacher);
+    return () => {
+      window.removeEventListener('pointermove', bouger);
+      window.removeEventListener('pointerup', lacher);
+      window.removeEventListener('pointercancel', lacher);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [glisse]);
+
+  function pendantGlisser(e) {
+    if (glisse == null || !listeRef.current) return;
+    const y = e.clientY;
+    // Défilement automatique près des bords de l'écran
+    if (y < 80) window.scrollBy(0, -12);
+    else if (y > window.innerHeight - 80) window.scrollBy(0, 12);
+    let cible = 0;
+    for (const el of listeRef.current.querySelectorAll('[data-cle]')) {
+      if (el.dataset.cle === String(glisse)) continue;
+      const b = el.getBoundingClientRect();
+      if (y > b.top + b.height / 2) cible++;
+    }
+    deplacerLigne(glisse, cible);
+  }
+
+  /** Flèches du clavier sur la poignée : monter ou descendre la ligne. */
+  function clavierPoignee(e, index, cle) {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      deplacerLigne(cle, index + (e.key === 'ArrowUp' ? -1 : 1));
+      const bouton = e.currentTarget;
+      requestAnimationFrame(() => bouton.focus());
+    }
+  }
+
+  const poignee = (index, cle, libelle) => (
+    <button
+      type="button"
+      className="editeur-lignes__poignee"
+      onPointerDown={(e) => debutGlisser(e, cle)}
+      onKeyDown={(e) => clavierPoignee(e, index, cle)}
+      aria-label={`Déplacer ${libelle} (glisser, ou flèches haut et bas)`}
+      title="Glisser pour déplacer"
+    >
+      <GripVertical size={16} aria-hidden="true" />
+    </button>
+  );
+
   // Calcul en direct des calories à partir des ingrédients liés à la banque d'aliments
   const calcul = useMemo(() => {
-    const lies = r.ingredients.filter((i) => i.aliment_id && enGrammes(i) != null && i.kcal_100g != null);
-    const libres = r.ingredients.filter((i) => !i.aliment_id && versNombre(i.kcal) != null);
+    const lies = lignesIngredients.filter((i) => i.aliment_id && enGrammes(i) != null && i.kcal_100g != null);
+    const libres = lignesIngredients.filter((i) => !i.aliment_id && versNombre(i.kcal) != null);
     if (!lies.length && !libres.length) return null;
     const portions = versNombre(r.portions) || 1;
     const somme = (cle) => lies.reduce((t, i) => t + ((i[cle] ?? 0) * enGrammes(i)) / 100, 0) / portions;
@@ -172,7 +339,7 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
       lipides: Math.round(somme('lipides_100g') * 10) / 10,
       lies: lies.length + libres.length,
     };
-  }, [r.ingredients, r.portions]);
+  }, [lignesIngredients, r.portions]);
 
   /** Passer en saisie manuelle part des valeurs calculées si les champs sont vides. */
   function basculerNutrition(manuelle) {
@@ -236,10 +403,11 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
         lipides_portion: versNombre(r.lipides_portion),
         nutrition_manuelle: r.nutrition_manuelle,
         publiee: r.publiee,
-        ingredients: r.ingredients
+        ingredients: ingredientsAvecSection(r.ingredients)
           .filter((i) => i.texte.trim())
           .map((i) => ({
             texte: i.texte.trim(),
+            section: i.section,
             aliment_id: i.aliment_id,
             grammes: i.aliment_id ? enGrammes(i) : null,
             kcal: i.aliment_id ? null : versNombre(i.kcal),
@@ -364,10 +532,53 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
           <div className="carte__corps">
             <p className="champ__aide">
               Liez un ingrédient à un produit de votre banque et indiquez la quantité (en portions de l&apos;étiquette, ex. : 2 pour 2 x « 2 c. à soupe »). Pour un ingrédient libre, entrez directement ses calories (kcal) pour toute la recette.
+              {' '}Ajoutez des sections (ex. : Gâteau, Ganache) et glissez les lignes avec la poignée pour les réordonner ou les changer de section.
             </p>
-            <div className="editeur-lignes">
-              {r.ingredients.map((ing, i) => (
-                <div key={i} className="editeur-lignes__ligne">
+            <div className={`editeur-lignes${glisse != null ? ' editeur-lignes--glisse' : ''}`} ref={listeRef}>
+              {r.ingredients.map((ing, i) =>
+                estSection(ing) ? (
+                  <div
+                    key={ing.cle}
+                    data-cle={ing.cle}
+                    className={`editeur-lignes__section${glisse === ing.cle ? ' editeur-lignes__ligne--glissee' : ''}`}
+                  >
+                    {poignee(i, ing.cle, `la section ${ing.nom || 'sans nom'}`)}
+                    <Heading size={16} aria-hidden="true" className="editeur-lignes__section-icone" />
+                    <input
+                      className="champ__saisie champ__saisie--compact editeur-lignes__section-nom"
+                      placeholder="Nom de la section (ex. : Ganache)"
+                      value={ing.nom}
+                      maxLength={100}
+                      autoFocus={sectionAFocaliser === ing.cle}
+                      onChange={(e) => majIngredient(i, { nom: e.target.value })}
+                      aria-label="Nom de la section"
+                    />
+                    <button
+                      type="button"
+                      className="bouton bouton--fantome bouton--icone"
+                      onClick={() => ajouterDansSection(ing.cle)}
+                      aria-label={`Ajouter un ingrédient dans la section ${ing.nom || 'sans nom'}`}
+                      title="Ajouter un ingrédient dans cette section"
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="bouton bouton--fantome bouton--icone"
+                      onClick={() => supprimerSection(ing.cle)}
+                      aria-label={`Retirer la section ${ing.nom || 'sans nom'} (ses ingrédients sont gardés)`}
+                      title="Retirer la section (les ingrédients sont gardés)"
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : (
+                <div
+                  key={ing.cle}
+                  data-cle={ing.cle}
+                  className={`editeur-lignes__ligne editeur-lignes__ligne--glissable${sectionDe.get(ing.cle) != null ? ' editeur-lignes__ligne--en-section' : ''}${glisse === ing.cle ? ' editeur-lignes__ligne--glissee' : ''}`}
+                >
+                  {poignee(i, ing.cle, `l'ingrédient ${ing.texte || i + 1}`)}
                   <div className="editeur-lignes__champs editeur-lignes__champs--ingredient">
                     <input
                       className="champ__saisie champ__saisie--compact"
@@ -457,16 +668,37 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
                       />
                     )}
                   </div>
-                  <button
-                    type="button"
-                    className="bouton bouton--fantome bouton--icone"
-                    onClick={() => setR((x) => ({ ...x, ingredients: x.ingredients.filter((_, j) => j !== i) }))}
-                    aria-label={`Supprimer l'ingrédient ${i + 1}`}
-                  >
-                    <Trash2 size={16} aria-hidden="true" />
-                  </button>
+                  <div className="editeur-lignes__actions">
+                    {sections.length > 0 && (
+                      <span className="bouton bouton--fantome bouton--icone selecteur-icone" title="Changer de section">
+                        <FolderInput size={16} aria-hidden="true" />
+                        <select
+                          className="selecteur-icone__choix"
+                          value={sectionDe.get(ing.cle) ?? ''}
+                          onChange={(e) => deplacerVersSection(ing.cle, e.target.value === '' ? null : Number(e.target.value))}
+                          aria-label={`Section de l'ingrédient ${ing.texte || i + 1}`}
+                        >
+                          <option value="">Sans section (en haut)</option>
+                          {sections.map((s) => (
+                            <option key={s.cle} value={s.cle}>
+                              {s.nom.trim() || 'Section sans nom'}
+                            </option>
+                          ))}
+                        </select>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="bouton bouton--fantome bouton--icone"
+                      onClick={() => setR((x) => ({ ...x, ingredients: x.ingredients.filter((_, j) => j !== i) }))}
+                      aria-label={`Supprimer l'ingrédient ${i + 1}`}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-              ))}
+                )
+              )}
             </div>
             <div className="editeur-lignes__ajout">
               <RechercheAliment placeholder="Ajouter un produit de ma banque" onChoisir={ajouterProduit} />
@@ -476,14 +708,20 @@ export default function FormulaireRecette({ initial, recetteId = null, permettre
               </button>
             </div>
             <div className="rangee rangee--espacee">
+              <div className="rangee">
               <button
                 type="button"
                 className="bouton bouton--secondaire bouton--petit"
-                onClick={() => setR((x) => ({ ...x, ingredients: [...x.ingredients, { texte: '', aliment_id: null, grammes: '', kcal: '' }] }))}
+                onClick={() => setR((x) => ({ ...x, ingredients: [...x.ingredients, ingredientVide()] }))}
               >
                 <Plus size={14} aria-hidden="true" />
                 Ajouter un ingrédient libre
               </button>
+              <button type="button" className="bouton bouton--secondaire bouton--petit" onClick={ajouterSection}>
+                <Heading size={14} aria-hidden="true" />
+                Ajouter une section
+              </button>
+              </div>
               {calcul && (
                 <span className="etiquette">
                   <Calculator size={12} aria-hidden="true" />

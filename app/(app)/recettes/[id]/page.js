@@ -1,6 +1,6 @@
 'use client';
 
-import { use, useEffect, useState } from 'react';
+import { Fragment, use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, CalendarPlus, Check, CircleAlert, Clock, Copy, ExternalLink, Flame, Minus, Pencil, Plus, ShoppingCart, Trash2, Users, Utensils } from 'lucide-react';
@@ -261,7 +261,9 @@ export default function PageRecette({ params }) {
                 {recette.ingredients.map((i, n) => {
                   const dispo = inventaire ? trouverEnInventaire(i, inventaire) : null;
                   return (
-                    <li key={n} className="recette__ingredient">
+                    <Fragment key={n}>
+                    {i.section && recette.ingredients[n - 1]?.section !== i.section && <li className="recette__section">{i.section}</li>}
+                    <li className="recette__ingredient">
                       <label className="recette__ingredient-choix">
                         <input
                           type="checkbox"
@@ -287,6 +289,7 @@ export default function PageRecette({ params }) {
                         {i.kcal != null && <span className="recette__ingredient-kcal">{Math.round(i.kcal * facteur)} kcal</span>}
                       </span>
                     </li>
+                    </Fragment>
                   );
                 })}
               </ul>

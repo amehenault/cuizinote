@@ -388,6 +388,8 @@ CREATE OR REPLACE FUNCTION cz_norm(t text) RETURNS text LANGUAGE sql IMMUTABLE A
 
 -- Mesure de cuisine d'un ingrédient lié (« tasse:1/3 », « the:1 1/2 ») : grammes calculés d'après la portion de l'étiquette.
 ALTER TABLE recette_ingredients ADD COLUMN IF NOT EXISTS mesure text;
+-- Section de la recette (ex. : Gâteau, Ganache) ; null = sans section
+ALTER TABLE recette_ingredients ADD COLUMN IF NOT EXISTS section text;
 -- Conversion unique des recettes existantes (texte « 1 tasse de farine » -> mesure) : date du passage.
 ALTER TABLE utilisateurs ADD COLUMN IF NOT EXISTS mesures_converties_le timestamptz;
 

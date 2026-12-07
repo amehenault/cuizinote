@@ -1,6 +1,6 @@
 'use client';
 
-import { use, useEffect, useState } from 'react';
+import { Fragment, use, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, BookmarkPlus, Clock, ExternalLink, Flame, UserRound, Users } from 'lucide-react';
@@ -103,10 +103,13 @@ export default function PageRecetteCommunaute({ params }) {
               <h2>Ingrédients</h2>
               <ul className="recette__ingredients">
                 {recette.ingredients.map((i, n) => (
-                  <li key={n} className="recette__ingredient">
-                    <span>{i.texte}</span>
-                    {i.kcal != null && <span className="recette__ingredient-kcal">{i.kcal} kcal</span>}
-                  </li>
+                  <Fragment key={n}>
+                    {i.section && recette.ingredients[n - 1]?.section !== i.section && <li className="recette__section">{i.section}</li>}
+                    <li className="recette__ingredient">
+                      <span>{i.texte}</span>
+                      {i.kcal != null && <span className="recette__ingredient-kcal">{i.kcal} kcal</span>}
+                    </li>
+                  </Fragment>
                 ))}
               </ul>
             </div>
